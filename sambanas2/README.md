@@ -14,6 +14,9 @@ The `srat` startup script now correctly detects single-dash flags (`-auto-update
 
 Stale `bashio` caches are removed from the image and flushed at startup, so ingress port and add-on options always come from the live Supervisor. Binary self-upgrade accepts 4-part versions (`YYYY.MM.DD.PATCH`).
 
+
+The `init-smbd` startup script now initializes bashio's cache directory and falls back to the default hostname when the supervisor hostname cannot be read, so SSL certificate generation no longer aborts on a fresh container.
+
 ## Installations
 
 ![Dynamic JSON Badge](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fanalytics.home-assistant.io%2Faddons.json&query=%24.1a32f091_sambanas2.total&label=SambaNas2%20Installations&link=https%3A%2F%2Faddonstats.poeschl.xyz%2F%23)
