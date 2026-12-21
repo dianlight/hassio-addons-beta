@@ -1,4 +1,4 @@
-ARG BUILD_FROM=ghcr.io/hassio-addons/base:20.1.0
+ARG BUILD_FROM=ghcr.io/hassio-addons/base:22.0.0@sha256:126144576d12ebb4482d79095dd04065d506a51e35059237d01d6ce76991575b
 ARG BUILD_DATE=""
 ARG BUILD_DESCRIPTION=""
 ARG BUILD_NAME=""
@@ -6,7 +6,7 @@ ARG BUILD_REF=""
 ARG BUILD_REPOSITORY="dianlight/hassio-addons"
 ARG BUILD_VERSION=""
 ARG SAMBA_VERSION=distribution
-ARG HA_CLI_VERSION=5.0.0
+ARG HA_CLI_VERSION=6.2.0
 
 # QUIC Builder Stage (only if SAMBA_VERSION is not "distribution")
 # hadolint ignore=DL3006
@@ -21,7 +21,8 @@ RUN mkdir -p /usr/local/quic
 
 # Install QUIC build dependencies only if we need to compile Samba with QUIC support
 RUN if [ "$SAMBA_VERSION" != "distribution" ]; then \
-    apk add --no-cache \
+    apk upgrade --no-cache \
+    && apk add --no-cache \
     build-base \
     cmake \
     git \
@@ -58,7 +59,8 @@ RUN mkdir -p /usr/local/samba
 
 # Install Samba build dependencies only if we need to compile Samba
 RUN if [ "$SAMBA_VERSION" != "distribution" ] && [ "$SAMBA_VERSION" != "edge" ]; then \
-    apk add --no-cache \
+    apk upgrade --no-cache \
+    && apk add --no-cache \
     build-base \
     python3-dev \
     talloc-dev \
@@ -93,7 +95,7 @@ RUN if [ "$SAMBA_VERSION" != "distribution" ] && [ "$SAMBA_VERSION" != "edge" ];
     py3-pip \
     wget \
     cmocka-dev \
-    && python3 -m pip install --no-cache-dir dnspython==2.8.0 \
+    && python3 -m pip install --no-cache-dir dnspython==2.9.2 \
     && cd /tmp \
     && wget -q "https://download.samba.org/pub/samba/stable/samba-${SAMBA_VERSION}.tar.gz" \
     && tar -xzf "samba-${SAMBA_VERSION}.tar.gz" \
@@ -151,13 +153,16 @@ ENV \
     S6_CMD_WAIT_FOR_SERVICES=1 \
     S6_KILL_GRACETIME=30000 \
     S6_SYNC_DISKS=1 \
+    CPATH="/usr/local/include" \
+    LIBRARY_PATH="/usr/local/lib" \
     TERM="xterm-256color"
 
 # Setup base
 ARG BUILD_ARCH=amd64
-ARG HA_CLI_VERSION=5.0.0
-ARG SRAT_VERSION=2026.5.0-rc5
+ARG HA_CLI_VERSION=6.2.0
+ARG SRAT_VERSION=2026.12.2
 ARG SAMBA_VERSION=distribution
+ARG SMARTMONTOOLS_SDK_VERSION=8.0.2-pre.541
 
 # Copy compiled binaries from builder stages
 #COPY --from=builder_wsdd /usr/sbin/wsdd2 /usr/sbin/
@@ -165,7 +170,12 @@ COPY --from=quic_builder /usr/local/quic/ /usr/local/quic/
 COPY --from=samba_builder /usr/local/samba/ /usr/local/samba/
 
 # Install Samba - either from distribution packages or use compiled binaries
-RUN if [ "$SAMBA_VERSION" = "distribution" ]; then \
+# Upgrade base first to avoid libssl3/libcrypto3 vs openssl version skew
+# TEMP-BUILD-WORKAROUND: base:21.0.x may pin libcrypto3/libssl3 in world while
+# Alpine serves a newer openssl — lift the pins before adding packages.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache -u libcrypto3 libssl3 \
+    && if [ "$SAMBA_VERSION" = "distribution" ]; then \
     apk add --no-cache \
     samba-common-tools \
     samba-server \
@@ -290,6 +300,16 @@ RUN wget -qO-  https://www.gershnik.com/alpine-repo/gershnik@hotmail.com-6643812
 RUN curl -fsSL -o /usr/bin/ha "https://github.com/home-assistant/cli/releases/download/${HA_CLI_VERSION}/ha_${BUILD_ARCH}" \
     && chmod a+x /usr/bin/ha
 
+# Download and install smartmontools-sdk
+RUN curl -fsSL -o /tmp/smartmontools-sdk.tar.gz \
+        "https://github.com/dianlight/smartmontools-sdk/releases/download/v${SMARTMONTOOLS_SDK_VERSION}/libsmartmon-${SMARTMONTOOLS_SDK_VERSION}-linux-${BUILD_ARCH}-musl.tar.gz" \
+    && tar -xzf /tmp/smartmontools-sdk.tar.gz -C /usr/local \
+    && rm -f /tmp/smartmontools-sdk.tar.gz \
+    && printf '%s\n' \
+        'export LIBRARY_PATH="/usr/local/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"' \
+        'export CPATH="/usr/local/include${CPATH:+:$CPATH}"' \
+        > /etc/profile.d/smartmontools-sdk.sh
+
 # Download and install SRAT
 RUN SRAT_ARCH_SUFFIX="${BUILD_ARCH}"; \
     if [ "${BUILD_ARCH}" = "amd64" ]; then \
@@ -304,9 +324,13 @@ RUN SRAT_ARCH_SUFFIX="${BUILD_ARCH}"; \
     && rm -f /tmp/srat.zip
 
 # Initialize Samba configuration files
+# /etc/samba/smbusers is a dummy placeholder: the Samba config references it as
+# `username map` and SRAT regenerates it at runtime (see server_process_service.go).
+# Touching it here avoids "can't open username map /etc/samba/smbusers" at startup.
 RUN mkdir -p /var/lib/samba \
     && touch \
     /etc/samba/lmhosts \
+    /etc/samba/smbusers \
     /var/lib/samba/account_policy.tdb \
     /var/lib/samba/registry.tdb \
     /var/lib/samba/winbindd_idmap.tdb
@@ -316,6 +340,10 @@ COPY rootfs /
 
 # Set executable permissions on s6-overlay scripts
 RUN find /etc/s6-overlay -type f -exec chmod a+x {} +
+
+# Never bake bashio API caches into the image: a cached ingress port or options
+# response would make s6 scripts ignore the live Supervisor values at startup.
+RUN rm -rf /tmp/.bashio
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5m --retries=3 \
     CMD smbcontrol smbd ping || exit 1

@@ -18,11 +18,13 @@ The following table compares the major functionalities available in SambaNAS and
 |------------------------------------|:--------:|:---------:|
 | **Network Sharing** | | |
 | CIFS Volume Exporting              |    ✔️     |    ✔️      |
-| NFS Volume Exporting               |    ❌     |  🧪 🔌 (internal HA-addon use only) |
+| NFS Volume Exporting               |    ❌     |  🧪 🔌 |
 | SMB Multichannel Support           |    ✔️     |    ✔️      |
 | WSDD and WSDD2 Integration         |    ✔️     |    ❌     |
 | WSDD-Native                       |    ❌     |    ✔️     |
-| Avahi/mDNS Support                 |    ✔️     |    🚧 Soon (via component)     |
+| Avahi/mDNS Support                 |    ✔️     |  ❌     |
+| HA mDNS Support                 |    ❌     |  ✔️     |
+| HA Native mDNS Support                 |    ❌     |  🧪 (via component)     |
 | Samba over QUIC Support            |    ❌     |  🧪 🔌   |
 | **Volume Management** | | |
 | Mounting additional volumes        |    ✔️     |    ✔️      |
@@ -43,14 +45,14 @@ The following table compares the major functionalities available in SambaNAS and
 | **Integration** | | |
 | MQTT integration                   |    ✔️     |    ❌      |
 | HA Native API Integration          |    ❌     |    ✔️      |
-| Component Integration              |    ❌     |  🚧 Soon   |
+| Component Integration              |    ❌     |  🧪 (limited)  |
 | **Disk Management** | | |
 | SMART Monitoring                  |    ✔️     |    ✔️    |
 | SMART Test Support                      |    ❌     |    ✔️   |
-| Disk Spindown Support              |    ✔️     |    🚧 Soon      |
-| Per Disk Spindown Support              |    ❌     |    🚧 Soon      |
+| Disk Spindown Support              |    ✔️     |    🧪      |
+| Per Disk Spindown Support              |    ❌     |    🧪      |
 | **Filesystem Support** | | |
-| Filesystem Checking  | ❌ | 🚧 Soon  |
+| Filesystem Checking  | ❌ | ✔️  |
 | Advanced XFS Support | ❌ | 🚧 Soon  |
 | Advanced BTRFS Support | ❌ | 🚧 Soon  |
 | Advanced ZFS Support                       |    ❌     |    🚧 Soon   |
@@ -58,14 +60,14 @@ The following table compares the major functionalities available in SambaNAS and
 | External Kernel Modules Support                     |    ❌     |    ✔️  |
 
 
-> ✔️ = Supported  ❌ = Not Supported  🧪 = Experimental  🔌 = Only with extra kernel modules (see hasos_more_modules)  🚧 Soon = Coming in future versions  🔚 EOL = End of Life
+> ✔️ = Supported  ❌ = Not Supported  🧪 = Experimental (Lab Mode)  🔌 = Only with extra kernel modules (see hasos_more_modules)  🚧 Soon = Coming in future versions  🔚 EOL = End of Life
 
 ## Installation
 
 **Requirements:**
-- Home Assistant 2025.8.0 or newer
+- Home Assistant 2026.4.0 or newer (2026.8.0+ recommended)
 - Home Assistant Operating System (HAOS) - recommended and tested platform
-- Supported architectures: ~~armv7,~~ aarch64, amd64
+- Supported architectures: aarch64, amd64
 
 Follow these steps to get the add-on installed on your system:
 
@@ -95,7 +97,17 @@ Samba NAS2 includes an integrated web interface for management and configuration
 
 2. **Direct Access**: If you need to access the interface outside of Home Assistant, connect directly using `http://<HOME_ASSISTANT_IP>:3000`. Note that this port is not exposed by default and may require additional configuration.
 
+The ingress port and add-on options are always read live from the Home Assistant Supervisor; no cached values from image build time are used.
+
 The web interface provides access to SRAT (Samba REST Administration Tool), which offers a user-friendly interface for configuring and managing your Samba shares, users, and settings.
+
+On first run a setup wizard guides hostname, workgroup, admin password, and telemetry choice. You can reopen it in Settings.
+
+The pages also work on phones: tables compact, the setup wizard goes full-screen, and share/partition actions use a compact menu.
+
+## Lab Mode (🧪 Experimental)
+
+Lab Mode unlocks experimental features. Turn it on under Settings → General → Lab Mode. Most experimental features then appear; a few developer-only tools appear only in test versions and never in stable releases, even with Lab Mode on. Gated areas include the Samba config preview, disk-sleep hints and stats, network device discovery, and extra discovery/connection options.
 
 ## Connection
 
@@ -107,13 +119,27 @@ This add-on exposes the following directories over SMB (Samba):
 
 | Directory       | Description                                                              |
 | --------------- | ------------------------------------------------------------------------ |
-| `addons`        | Local add-ons storage.                                          |
+| `local_apps`   | Local apps storage.                                                      |
 | `backup`        | Home Assistant backups and snapshots.                                              |
 | `config`        | Home Assistant configuration files.                           |
-| `addon_configs` | Add-on base configuration directory.                     |
+| `app_configs`  | App base configuration directory.                                        |
 | `media`         | Local media files storage.                                           |
-| `share`         | Shared data between add-ons and Home Assistant. |
+| `share`         | Shared data between apps and Home Assistant.                             |
 | `ssl`           | SSL certificates storage.                                       |
+
+> **Note**: Following the Home Assistant "add-on" to "app" rebranding, the `addons` and `addon_configs` shares have been renamed to `local_apps` and `app_configs`. On existing installations the shares are migrated automatically, keeping their configured users and settings. SMB clients still using the old `addons` / `addon_configs` share names must be updated to the new names.
+
+### Share names
+
+In Settings choose old share names, new names, or both while migrating. Old names show a reminder to switch. A share with a missing folder is marked unusable until the folder exists.
+
+### Local-network discovery
+
+Discovery on your local network can be turned on or off in Settings. You can choose automatic discovery through Home Assistant (recommended) or direct discovery from the add-on. Older setups migrate automatically.
+
+### Guest access
+
+To allow guests without a password, turn on Guest access in Settings → General. You still control which shares guests can use.
 
 ## NFS exports (🧪 Experimental, 🔌 Extra Modules on Some Boards)
 
@@ -132,6 +158,8 @@ NFS services run under s6 supervision and the exports file is **automatically ma
 4. The NFS server will detect the changes and apply them automatically
 
 **Notes:**
+- At startup the `srat` service waits for the `init-nfsd` oneshot to complete before starting, so the NFS root image is mounted on `/mnt` before SRAT mounts volumes below it; volume mounts are therefore never hidden by the NFS root mount.
+- **Fixed**: The `srat/run` script now correctly detects single-dash flag forms (`-auto-update`, `-ipv4-only`) from `srat-server --help` output, ensuring configured `auto_update` and `disable_ipv6` options are properly passed to the binary.
 - NFS exports are **only** available for the following share types: `Media`, `Backup`, and `Share`
 - NFS is intended for internal communication between Home Assistant and the add-on, not for external network access
 - Not all filesystem types support safe NFS re-export. Depending on the source filesystem and mount options, some paths may be incompatible with NFS export semantics.
@@ -139,6 +167,31 @@ NFS services run under s6 supervision and the exports file is **automatically ma
 - 🧪 This is an experimental feature; please test carefully before relying on it in production
 - 🔌 Depending on your HAOS architecture/board, NFS functionality may require enabling `use_external_kernel_modules` to load extra kernel modules
 - Changes made through SRAT are applied automatically without requiring an add-on restart
+
+## SMART Monitoring and Disk Health
+
+Disk health checks run efficiently, with support for common drive types (SATA, NVMe, SAS).
+
+### Disk health mode
+
+In Settings → Advanced choose how disk health is checked: classic, faster built-in (Lab Mode, when supported), or off — off helps sleeping disks stay asleep.
+
+
+## Disk Sleep (🧪 Lab Mode)
+
+Disk sleep is set per disk (Lab Mode) and starts automatically once a disk is enabled — no global switch. Hard drives that are not set up yet show an "Enable?" hint you can accept or dismiss. Sleep is meant for spinning hard drives — turning it on for SSDs asks for extra confirmation.
+
+## Volumes and Mounts
+
+The disk list can be resized, and the main page helper mounts and shares in one flow. Whole disks without partitions work. Names with `:` cannot be used — remove the colon and try again. Mounting is blocked while protection or read-only mode is on.
+
+## Faster Connections (🧪 Lab Mode, 🔌 Extra Modules)
+
+Faster QUIC connections are off by default and experimental. They need Lab Mode plus extra system support; otherwise normal connections are used.
+
+## Error Reporting
+
+You control error reporting in Settings (ask first, send all, errors only, or off). The Report button at the top helps open a support request with basic details attached.
 
 ## Configuration
 
@@ -150,6 +203,7 @@ auto_update: true
 log_level: warning
 disable_ipv6: true
 leave_front_door_open: false
+clean_upgrade_dir: false
 factory_reset: false
 use_external_kernel_modules: false
 ```
@@ -199,11 +253,13 @@ Setting this option to `release`, `prerelease`, or `develop` enables automatic u
 - `none`: No automatic updates (default)
 - `release`: Stable releases only
 - `prerelease`: Beta/pre-release versions
-- `develop`: Development versions (experimental, use with caution; not available in release builds)
+- `develop`: Development versions (experimental, use with caution; devrelease builds only, never stable releases)
 
 ⚠️ **Important**: When you select `release`, `prerelease`, or `develop`, SRAT updates are downloaded and installed automatically. These updates are persistent and stored in the add-on's data directory.
 
 If you switch to `none`, any previously downloaded updates in the data directory will be ignored but not removed. To clean up the directory and remove old downloads, use the `clean_upgrade_dir` option.
+
+The upgrade check accepts both 3-part (`1.2.3`) and 4-part (`YYYY.MM.DD.PATCH`, for example `2026.11.19.4`) version strings, with an optional leading `v` and prerelease suffix.
 
 Defaults to `none`.
 
@@ -286,6 +342,21 @@ GitHub releases that match your HAOS version and board, then loads them into the
 option if you understand the implications and trust the module source.
 
 Defaults to `false`.
+
+## Startup services
+
+At startup the `bashio-cache` oneshot flushes Supervisor caches once. Services that read options, ingress ports, or protection state (`check-protection-mode`, `check-srat-update`, `clean-config`, `factory-reset`, `init-smbd`, `modprobe`, and everything that depends on them) wait for it, so no service can remove `/tmp/.bashio` while another is caching a response.
+
+## Troubleshooting
+
+- **Share cannot be saved**: its folder is missing. Check the folder exists.
+- **Name with `:` does not work**: remove the colon and try again.
+- **Extra question when enabling disk sleep**: normal for SSDs. Only confirm if you want sleep on that disk.
+- **Mount does not work**: turn off protection mode and try again.
+- **Editing a user asks for a password**: leave it empty to keep the old one.
+- **Old share names stop working**: use the new names, or show both while you switch over.
+- **Startup log mentions `supervisor.info.hostname` or `init-smbd/run failed`**: the certificate bootstrap now creates bashio's cache directory and falls back to `homeassistant.local` when the supervisor hostname is unavailable. No action is needed; SSL certificates are regenerated with that FQDN.
+- **Startup stops with `check-protection-mode/run failed` or `An error occurred while storing addons.self.protected to cache`**: caches are flushed once by the `bashio-cache` oneshot before other services start. No action is needed; restart the add-on after updating.
 
 ## Support
 
